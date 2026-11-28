@@ -30,12 +30,13 @@ APP_ID = "me.sethdawson.smanager"
 
 STATUS_ORDER = {
     core.ST_OUTDATED: 0, core.ST_NOT_BUILT: 1, core.ST_VCS_DUE: 2,
-    core.ST_NOT_IN_AUR: 3, core.ST_CHECK_FAILED: 3, core.ST_LOCAL_NEWER: 4, core.ST_UNKNOWN: 5,
+    core.ST_NOT_IN_AUR: 3, core.ST_CHECK_FAILED: 3, core.ST_PKGBUILD_BEHIND: 2, core.ST_LOCAL_NEWER: 4, core.ST_UNKNOWN: 5,
     core.ST_OK: 6,
 }
 STATUS_CSS = {
     core.ST_OUTDATED: "error", core.ST_NOT_BUILT: "warning", core.ST_VCS_DUE: "warning",
-    core.ST_NOT_IN_AUR: "dim-label", core.ST_CHECK_FAILED: "error", core.ST_LOCAL_NEWER: "accent",
+    core.ST_NOT_IN_AUR: "dim-label", core.ST_CHECK_FAILED: "error", core.ST_PKGBUILD_BEHIND: "warning",
+    core.ST_LOCAL_NEWER: "accent",
     core.ST_UNKNOWN: "dim-label", core.ST_OK: "success",
 }
 
@@ -722,7 +723,8 @@ class MainWindow(Adw.ApplicationWindow):
                                     sorted(counts.items(), key=lambda kv: STATUS_ORDER.get(kv[0], 9)))
                 self.log(f"{repo.label}: {summary}.", "ok")
                 for p in rp:
-                    if p.status in core.NEEDS_UPDATE or p.status in (core.ST_NOT_IN_AUR, core.ST_CHECK_FAILED):
+                    if p.status in core.NEEDS_UPDATE or p.status in (core.ST_NOT_IN_AUR, core.ST_CHECK_FAILED,
+                                                                     core.ST_PKGBUILD_BEHIND):
                         self._on_output(f"  {p.status:<12} {p.name}  {p.built_ver or '-'} -> {p.aur_ver or '-'}"
                                         f"{'  (' + p.note + ')' if p.note else ''}\n")
         self.start_job("check", "Checking for updates", job)
@@ -744,8 +746,9 @@ class MainWindow(Adw.ApplicationWindow):
         for i, p in enumerate(pkgs, 1):
             self.check_cancel()
             if p.repo.source == "git":
-                self.log(f"[{i}/{len(pkgs)}] {p.name}: your own GitHub repo; builds from its latest "
-                         "commit (no review)")
+                what = (f"stable {p.local_ver} from its release tarball" if not p.git_url
+                        else "its latest commit")
+                self.log(f"[{i}/{len(pkgs)}] {p.name}: your own GitHub repo; builds {what} (no review)")
                 approved.append(p)
                 continue
             self.log(f"[{i}/{len(pkgs)}] {p.name}: fetching from AUR")

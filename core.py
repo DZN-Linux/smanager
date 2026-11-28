@@ -103,6 +103,7 @@ ST_OK = "Up to date"
 ST_LOCAL_NEWER = "Local newer"
 ST_NOT_IN_AUR = "Not in AUR"
 ST_CHECK_FAILED = "Check failed"
+ST_PKGBUILD_BEHIND = "PKGBUILD behind"     # stable package: newer release tag than its pkgver
 
 NEEDS_UPDATE = {ST_OUTDATED, ST_NOT_BUILT, ST_VCS_DUE}
 
@@ -324,6 +325,15 @@ def git_source_url(sources: list[str]) -> tuple[str, str]:
     return "", ""
 
 
+def github_release_repo(sources: list[str]) -> str:
+    """Stable package source 'x::https://github.com/O/R/archive/v1.0.0.tar.gz' -> repo URL."""
+    for s in sources:
+        m = re.search(r"(https://github\.com/[^/]+/[^/]+)/archive/", s.split("::", 1)[-1])
+        if m:
+            return m.group(1) + ".git"
+    return ""
+
+
 def repo_package_versions(repo_dir: Path, pkgnames: list[str]) -> dict[str, tuple[str, Path]]:
     """Newest version of each pkgname present in a repo folder: {pkgname: (version, file)}."""
     best: dict[str, tuple[str, Path]] = {}
@@ -338,9 +348,10 @@ def repo_package_versions(repo_dir: Path, pkgnames: list[str]) -> dict[str, tupl
 
 
 def _load_git_package(p: Package, src: dict, state: State) -> Package:
-    """Own -git package: the real version only exists in the built package file."""
+    """Own DZN package. -git: the real version only exists in the built package file.
+    Stable (release tarball): the PKGBUILD's pkgver-pkgrel is the version to build."""
     p.git_url = git_source_url(src["sources"])[0]
-    p.local_ver = "\u2014"
+    p.local_ver = "\u2014" if p.git_url else fmt_version(src["pkgver"], src["pkgrel"], src["epoch"])
     found = repo_package_versions(p.repo.repo_dir, p.pkgnames)
     if found:
         ver, f = found.get(p.pkgnames[0]) or next(iter(found.values()))
@@ -366,9 +377,10 @@ def query_git_heads(pkgs: list[Package]) -> dict[str, str]:
     from concurrent.futures import ThreadPoolExecutor
 
     def one(p: Package) -> tuple[str, str]:
-        url, ref = git_source_url(read_srcinfo(p.path)["sources"])
+        sources = read_srcinfo(p.path)["sources"]
+        url, ref = git_source_url(sources)
         if not url:
-            return p.name, "error: no git source in .SRCINFO"
+            return p.name, _latest_release_tag(github_release_repo(sources))
         try:
             r = subprocess.run(["git", "ls-remote", url, ref], capture_output=True, text=True,
                                env=GIT_ENV, timeout=30)
@@ -381,6 +393,25 @@ def query_git_heads(pkgs: list[Package]) -> dict[str, str]:
 
     with ThreadPoolExecutor(max_workers=8) as ex:
         return dict(ex.map(one, pkgs))
+
+
+def _latest_release_tag(repo_url: str) -> str:
+    """'tag:X.Y.Z' for the highest vX.Y.Z tag of a GitHub repo, or 'error: ...'."""
+    if not repo_url:
+        return "error: no git or GitHub release source in .SRCINFO"
+    try:
+        r = subprocess.run(["git", "ls-remote", "--tags", repo_url], capture_output=True,
+                           text=True, env=GIT_ENV, timeout=30)
+    except subprocess.TimeoutExpired:
+        return "error: git ls-remote timed out"
+    if r.returncode != 0:
+        return f"error: {(r.stderr.strip() or 'ls-remote failed').splitlines()[-1]}"
+    best = ""
+    for line in r.stdout.splitlines():
+        m = re.search(r"refs/tags/v?(\d+\.\d+\.\d+)$", line)
+        if m and (not best or vercmp(m.group(1), best) > 0):
+            best = m.group(1)
+    return f"tag:{best}" if best else "error: no vX.Y.Z release tags"
 
 
 def query_aur(names: list[str], log: Callable[[str], None] = lambda s: None) -> dict:
@@ -446,6 +477,8 @@ def _compute_git_status(p: Package, heads: Optional[dict]) -> None:
     if head.startswith("error"):
         p.aur_ver, p.status, p.note = "", ST_CHECK_FAILED, head[len("error: "):]
         return
+    if head.startswith("tag:"):
+        return _compute_release_status(p, head[len("tag:"):])
     p.aur_ver = f"git {head[:7]}"
     if not p.built:
         p.status = ST_NOT_BUILT
@@ -458,6 +491,19 @@ def _compute_git_status(p: Package, heads: Optional[dict]) -> None:
         p.status = ST_OK
     else:
         p.status = ST_OUTDATED
+
+
+def _compute_release_status(p: Package, tag: str) -> None:
+    """Stable package: compare latest release tag, PKGBUILD pkgver, and the built package."""
+    p.aur_ver = f"v{tag}"
+    pkgver = p.local_ver.split(":")[-1].rsplit("-", 1)[0]
+    if vercmp(tag, pkgver) > 0:
+        p.status = ST_PKGBUILD_BEHIND
+        p.note = f"v{tag} released; update pkgver and sha256sums in the PKGBUILD"
+    elif not p.built or vercmp(p.local_ver, p.built_ver) > 0:
+        p.status = ST_NOT_BUILT
+    else:
+        p.status = ST_OK
 
 
 # --- Git --------------------------------------------------------------------

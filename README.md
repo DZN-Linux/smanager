@@ -9,7 +9,7 @@ All packages from both repos appear in one list, with a **Repo** column and a fi
 | Repo | Package folders | Published folder | Server | Update check |
 |---|---|---|---|---|
 | 3party | `pkgbuild/3party/` (AUR clones) | `smdlinux-repo/smdlinux_repo_3party/x86_64/` | `archlinux/smdlinux_repo_3party/x86_64/` | AUR version vs. your clone |
-| DZN | `pkgbuild/dznlinux-pkgbuild/` (own `-git` PKGBUILDs) | `smdlinux-repo/dznlinux_repo/x86_64/` | `archlinux/dznlinux_repo/x86_64/` | Latest GitHub commit vs. the commit in the built package |
+| DZN | `pkgbuild/dznlinux-pkgbuild/` (own PKGBUILDs) | `smdlinux-repo/dznlinux_repo/x86_64/` | `archlinux/dznlinux_repo/x86_64/` | `-git` packages: latest GitHub commit vs. the commit in the built package. Stable packages: latest `vX.Y.Z` tag vs. the PKGBUILD's `pkgver` and the built package |
 
 The DZN `build-3p.sh` copies finished packages to `dznlinux-repo/dznlinux_repo/x86_64/`. After each DZN build, smanager copies the new package and signature from there into the published folder. Repos are defined in `REPOS` at the top of `core.py`.
 
@@ -78,7 +78,8 @@ The input box under the log sends text to whatever command is running, for any p
 | Up to date | Nothing to do |
 | Local newer | Your clone is ahead of the AUR (rare) |
 | Not in AUR | Removed or renamed upstream; can't be selected |
-| Check failed | DZN: GitHub couldn't be reached, or the PKGBUILD has no git source (see the Note column) |
+| PKGBUILD behind | DZN stable package: a newer `vX.Y.Z` release is tagged than the PKGBUILD's `pkgver`. Update `pkgver`, reset `pkgrel=1`, update `sha256sums` (`updpkgsums`) and `.SRCINFO`; it then shows "Not built". Not selected automatically |
+| Check failed | DZN: GitHub couldn't be reached, or the PKGBUILD has no git or GitHub release source (see the Note column) |
 
 ## Notes
 
@@ -105,7 +106,11 @@ To release: update `VERSION` and `CHANGELOG.md`, commit, then tag and push.
 git tag -a v1.1.0 -m "Release version 1.1.0" && git push --follow-tags
 ```
 
-The `dznlinux-smanager-git` package always builds the latest commit, with versions like `r8.abc1234`.
+Two packages in the DZN repo:
+- `dznlinux-smanager`: the stable release, built from the `vX.Y.Z` tag's tarball with a pinned checksum. After tagging a release, update its PKGBUILD.
+- `dznlinux-smanager-git`: always the latest commit, with versions like `r8.abc1234`.
+
+The two conflict, so only one can be installed.
 
 ## License
 
