@@ -105,7 +105,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         tv = Adw.ToolbarView()
         header = Adw.HeaderBar()
-        self.win_title = Adw.WindowTitle(title="smanager", subtitle="smdlinux_repo_3party")
+        self.win_title = Adw.WindowTitle(title="smanager", subtitle=f"v{core.VERSION}")
         header.set_title_widget(self.win_title)
 
         self.btn_check = self._button("view-refresh-symbolic", "Check", "Check AUR for updates", self.on_check)
@@ -397,7 +397,7 @@ class MainWindow(Adw.ApplicationWindow):
         for w in (self.input, self.btn_send, self.btn_stop):
             w.set_sensitive(busy)
         self.job_label.set_text(label)
-        self.win_title.set_subtitle(label or "smdlinux_repo_3party")
+        self.win_title.set_subtitle(label or f"v{core.VERSION}")
 
     def start_job(self, name, label, fn):
         if self.busy:

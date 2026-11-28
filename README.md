@@ -93,6 +93,20 @@ The input box under the log sends text to whatever command is running, for any p
 - **Packages that build several packages:** `build-3p.sh` signs, copies and archives only `<folder name>*.pkg.tar.zst`. Example: `adwaita-qt-git` builds `adwaita-qt5-git` and `adwaita-qt6-git`, which that glob misses. After `build-3p.sh` returns, smanager looks in `/tmp/tempbuild` for packages named in `.SRCINFO` that were left behind. For each one it does the same three steps: sign, copy to the repo, move to `archives/packages/<letter>/<folder>/`. The log notes when this happens. This relies on `build-3p.sh` building in `/tmp/tempbuild`; if you change that in the script, change `TEMPBUILD` in `core.py` too.
 - **`-git` versions:** a VCS package's real version is only worked out at build time, so the Built, Local and AUR columns show the version the PKGBUILD lists.
 
+## Versioning
+
+smanager uses [Semantic Versioning](https://semver.org/), following the DZN Linux
+[VERSIONING.md](https://github.com/DZN-Linux/PKGBUILD/blob/main/VERSIONING.md). The current
+version is in `VERSION` and shown in the window title; changes are listed in `CHANGELOG.md`.
+
+To release: update `VERSION` and `CHANGELOG.md`, commit, then tag and push.
+
+```sh
+git tag -a v1.1.0 -m "Release version 1.1.0" && git push --follow-tags
+```
+
+The `dznlinux-smanager-git` package always builds the latest commit, with versions like `r8.abc1234`.
+
 ## License
 
 smanager is free software, released under the [GNU General Public License v3.0](LICENSE).

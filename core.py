@@ -76,16 +76,20 @@ REPO_DZN = Repo("dzn", "DZN",
 REPOS = (REPO_3PARTY, REPO_DZN)
 
 APP_DIR = Path(__file__).resolve().parent       # may be read-only (/usr/share/smanager)
+try:
+    VERSION = (APP_DIR / "VERSION").read_text().strip()   # semver, see CHANGELOG.md
+except OSError:
+    VERSION = "unknown"
 # Per-user writable data: $XDG_STATE_HOME/smanager (default ~/.local/state/smanager)
 STATE_DIR = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "smanager"
 STATE_FILE = STATE_DIR / "state.json"
 LOG_DIR = STATE_DIR / "logs"
-# Where earlier versions kept state.json (next to the code, usually a clone in ~/smdlinux)
+# Where pre-1.0 development copies kept state.json (next to the code, usually ~/smdlinux)
 _OLD_STATE_FILES = (APP_DIR / "state.json", HOME / "smdlinux/smanager/state.json")
 
 AUR_RPC = "https://aur.archlinux.org/rpc/v5/info"
 AUR_GIT = "https://aur.archlinux.org/{}.git"
-USER_AGENT = "smanager/0.1"
+USER_AGENT = f"smanager/{VERSION}"
 
 VCS_SUFFIXES = ("-git", "-svn", "-hg", "-bzr", "-darcs", "-fossil")
 VCS_REBUILD_DAYS = 30
