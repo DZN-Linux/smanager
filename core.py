@@ -50,7 +50,8 @@ APP_DIR = Path(__file__).resolve().parent       # may be read-only (/usr/share/s
 STATE_DIR = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "smanager"
 STATE_FILE = STATE_DIR / "state.json"
 LOG_DIR = STATE_DIR / "logs"
-_OLD_STATE_FILE = APP_DIR / "state.json"        # where versions before 0.2 kept it
+# Where earlier versions kept state.json (next to the code, usually a clone in ~/smdlinux)
+_OLD_STATE_FILES = (APP_DIR / "state.json", HOME / "smdlinux/smanager/state.json")
 
 AUR_RPC = "https://aur.archlinux.org/rpc/v5/info"
 AUR_GIT = "https://aur.archlinux.org/{}.git"
@@ -201,8 +202,9 @@ class State:
         self.lock = threading.Lock()
         if path == STATE_FILE:
             STATE_DIR.mkdir(parents=True, exist_ok=True)
-            if not path.exists() and _OLD_STATE_FILE.is_file():
-                shutil.copy2(_OLD_STATE_FILE, path)     # one-time move of build dates
+            old = next((f for f in _OLD_STATE_FILES if f.is_file()), None)
+            if not path.exists() and old:
+                shutil.copy2(old, path)                 # one-time move of build dates
         try:
             self.data = json.loads(path.read_text())
         except (OSError, ValueError):
