@@ -391,7 +391,7 @@ class MainWindow(Adw.ApplicationWindow):
     def start_job(self, name, label, fn):
         if self.busy:
             return
-        core.LOG_DIR.mkdir(exist_ok=True)
+        core.LOG_DIR.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
         try:
             self._logfile = open(core.LOG_DIR / f"{stamp}_{name}.log", "w")

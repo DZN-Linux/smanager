@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=smanager
+GenericName=Package Repository Manager
+Comment=Update, build, sign and publish the smdlinux_repo_3party AUR packages
+Exec=smanager
+Icon=me.sethdawson.smanager
+Terminal=false
+Categories=System;PackageManager;GTK;
+StartupWMClass=me.sethdawson.smanager

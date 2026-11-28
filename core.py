@@ -21,6 +21,7 @@ import shutil
 import signal
 import struct
 import subprocess
+import tempfile
 import termios
 import threading
 import time
@@ -44,9 +45,12 @@ ARCHIVE_DIR = HOME / "smdlinux/archives/packages"   # build-3p.sh's destination7
 # finish_missed_packages() looks here for packages the script's glob missed.
 TEMPBUILD = Path("/tmp/tempbuild")
 
-APP_DIR = Path(__file__).resolve().parent
-STATE_FILE = APP_DIR / "state.json"
-LOG_DIR = APP_DIR / "logs"
+APP_DIR = Path(__file__).resolve().parent       # may be read-only (/usr/share/smanager)
+# Per-user writable data: $XDG_STATE_HOME/smanager (default ~/.local/state/smanager)
+STATE_DIR = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "smanager"
+STATE_FILE = STATE_DIR / "state.json"
+LOG_DIR = STATE_DIR / "logs"
+_OLD_STATE_FILE = APP_DIR / "state.json"        # where versions before 0.2 kept it
 
 AUR_RPC = "https://aur.archlinux.org/rpc/v5/info"
 AUR_GIT = "https://aur.archlinux.org/{}.git"
@@ -195,6 +199,10 @@ class State:
     def __init__(self, path: Path = STATE_FILE):
         self.path = path
         self.lock = threading.Lock()
+        if path == STATE_FILE:
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+            if not path.exists() and _OLD_STATE_FILE.is_file():
+                shutil.copy2(_OLD_STATE_FILE, path)     # one-time move of build dates
         try:
             self.data = json.loads(path.read_text())
         except (OSError, ValueError):
@@ -576,14 +584,12 @@ def check_sudo_password(pw: str) -> bool:
 
 def unlock_gpg(runner: PtyRunner) -> bool:
     """Sign a throw-away file so gpg-agent caches the passphrase."""
-    tmp = APP_DIR / ".gpg-unlock-test"
-    tmp.write_text("smanager gpg unlock\n")
-    try:
+    with tempfile.TemporaryDirectory(prefix="smanager-") as d:
+        tmp = Path(d) / "gpg-unlock-test"
+        tmp.write_text("smanager gpg unlock\n")
         rc = runner.run(["gpg", "--yes", "--detach-sign", "--output", "/dev/null", str(tmp)],
-                        cwd=APP_DIR)
+                        cwd=Path(d))
         return rc == 0
-    finally:
-        tmp.unlink(missing_ok=True)
 
 
 # --- Build ------------------------------------------------------------------

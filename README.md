@@ -2,13 +2,18 @@
 
 A GUI for maintaining the `smdlinux_repo_3party` Arch Linux package repository: it checks AUR packages for updates, lets you review upstream changes, builds and signs the approved packages, publishes the repo, and runs `pacman -Syu`.
 
-Run it:
+## Install
+
+As a package, from the DZN Linux repo (`dznlinux-smanager-git`), then run `smanager` or start it from your app launcher.
+
+Or run it straight from a clone:
 
 ```sh
 python3 ~/smdlinux/smanager/smanager.py
+./install-desktop.sh     # optional: add it to your app launcher
 ```
 
-Dependencies (already installed): `python-gobject`, `gtk4`, `libadwaita`, `devtools`, `pacman` (`vercmp`), `git`, `rsync`, `gnupg`.
+Dependencies: `python-gobject`, `gtk4`, `libadwaita`, `devtools`, `pacman` (`vercmp`), `git`, `rsync`, `gnupg`, `openssh`, `sudo`.
 
 ## Files
 
@@ -16,9 +21,15 @@ Dependencies (already installed): `python-gobject`, `gtk4`, `libadwaita`, `devto
 |---|---|
 | `smanager.py` | The GTK4 / libadwaita window |
 | `core.py` | Everything else: discovery, version check, AUR, git, build, publish |
-| `state.json` | Last build date per package, used for the 30-day `-git` rule (created on first build) |
-| `icons/me.sethdawson.smanager.svg` | App icon (loaded from this folder at startup) |
-| `install-desktop.sh` | Adds smanager and its icon to your app launcher (`~/.local/share`) |
+| `icons/me.sethdawson.smanager.svg` | App icon (also loaded from this folder at startup, so it works uninstalled) |
+| `data/me.sethdawson.smanager.desktop` | App-launcher entry installed by the package |
+| `install-desktop.sh` | Adds smanager to your app launcher when running from a clone (`~/.local/share`) |
+
+Per-user data lives in `~/.local/state/smanager/` (or `$XDG_STATE_HOME/smanager/`):
+
+| File | Purpose |
+|---|---|
+| `state.json` | Last build date per package, used for the 30-day `-git` rule. Copied over automatically from the old location next to `core.py`. |
 | `logs/` | One log file per action, e.g. `2026-11-28_143000_update.log` |
 
 The existing scripts are **called, never edited**:
