@@ -1,0 +1,14 @@
+# Private - never upload
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+
+# Personal runtime data - not for the repo
+logs/
+state.json
+state.tmp
+.gpg-unlock-test
+
+# Python
+__pycache__/
+*.pyc

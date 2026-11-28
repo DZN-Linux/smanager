@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a3a4d"/>
+      <stop offset="1" stop-color="#111a24"/>
+    </linearGradient>
+    <linearGradient id="top" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7cc8f0"/>
+      <stop offset="1" stop-color="#4aaee3"/>
+    </linearGradient>
+    <linearGradient id="badge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3dce86"/>
+      <stop offset="1" stop-color="#1f9a5a"/>
+    </linearGradient>
+  </defs>
+
+  <!-- tile -->
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)"/>
+  <rect x="4.5" y="4.5" width="119" height="119" rx="27.5" fill="none" stroke="#ffffff" stroke-opacity="0.08"/>
+
+  <!-- package box (isometric) -->
+  <g stroke="#0b2233" stroke-opacity="0.35" stroke-width="1" stroke-linejoin="round">
+    <path d="M64 20 L101 39 L64 58 L27 39 Z" fill="url(#top)"/>
+    <path d="M27 39 L64 58 L64 102 L27 83 Z" fill="#1793d1"/>
+    <path d="M64 58 L101 39 L101 83 L64 102 Z" fill="#0e6da1"/>
+  </g>
+  <!-- tape across the lid and down the front -->
+  <path d="M45.5 29.5 L82.5 48.5 L82.5 56 L45.5 37 Z" fill="#ffffff" fill-opacity="0.85"/>
+  <path d="M82.5 48.5 L82.5 61 L75 64.8 L75 52.3 Z" fill="#ffffff" fill-opacity="0.55"/>
+
+  <!-- sync badge -->
+  <circle cx="95" cy="95" r="25" fill="#111a24"/>
+  <circle cx="95" cy="95" r="21" fill="url(#badge)"/>
+  <g fill="none" stroke="#ffffff" stroke-width="4.2" stroke-linecap="round">
+    <path d="M85.3 91 A10.5 10.5 0 0 1 103.6 88.4"/>
+    <path d="M104.7 99 A10.5 10.5 0 0 1 86.4 101.6"/>
+  </g>
+  <path d="M106.8 82.6 L106.3 92.6 L97.2 89.2 Z" fill="#ffffff"/>
+  <path d="M83.2 107.4 L83.7 97.4 L92.8 100.8 Z" fill="#ffffff"/>
+</svg>
