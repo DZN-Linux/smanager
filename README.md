@@ -1,6 +1,17 @@
 # smanager
 
-A GUI for maintaining the `smdlinux_repo_3party` Arch Linux package repository: it checks AUR packages for updates, lets you review upstream changes, builds and signs the approved packages, publishes the repo, and runs `pacman -Syu`.
+A GUI for maintaining Arch Linux package repositories: it checks packages for updates, lets you review upstream changes, builds and signs the approved packages, publishes the repos, and runs `pacman -Syu`.
+
+## Repos
+
+All packages from both repos appear in one list, with a **Repo** column and a filter to show one repo.
+
+| Repo | Package folders | Published folder | Server | Update check |
+|---|---|---|---|---|
+| 3party | `pkgbuild/3party/` (AUR clones) | `smdlinux-repo/smdlinux_repo_3party/x86_64/` | `archlinux/smdlinux_repo_3party/x86_64/` | AUR version vs. your clone |
+| DZN | `pkgbuild/dznlinux-pkgbuild/` (own `-git` PKGBUILDs) | `smdlinux-repo/dznlinux_repo/x86_64/` | `archlinux/dznlinux_repo/x86_64/` | Latest GitHub commit vs. the commit in the built package |
+
+The DZN `build-3p.sh` copies finished packages to `dznlinux-repo/dznlinux_repo/x86_64/`. After each DZN build, smanager copies the new package and signature from there into the published folder. Repos are defined in `REPOS` at the top of `core.py`.
 
 ## Install
 
@@ -33,24 +44,25 @@ Per-user data lives in `~/.local/state/smanager/` (or `$XDG_STATE_HOME/smanager/
 | `logs/` | One log file per action, e.g. `2026-11-28_143000_update.log` |
 
 The existing scripts are **called, never edited**:
-- `pkgbuild/3party/<pkg>/build-3p.sh` runs once per package, from inside its folder.
-- `smdlinux_repo_3party/x86_64/updaterepo_new.sh` runs on publish.
+- `<package folder>/build-3p.sh` runs once per package, from inside its folder.
+- Each repo's `x86_64/updaterepo_new.sh` runs on publish. The DZN one is new, modelled on the 3party one without the `index.html` update.
 
 `.previous-version` and `.current-version` are written in exactly the format `2-detect-version.sh` uses. You can keep using the manual scripts side by side with the GUI.
 
 ## Buttons
 
-- **Check:** asks the AUR for every package folder; nothing is pulled. It runs automatically at startup.
+- **Check:** asks the AUR about every 3party package and GitHub (`git ls-remote`) about every DZN package; nothing is pulled. It runs automatically at startup.
 - **Update selected:**
   1. *Pull & review:* `git fetch` each package and show what changed upstream (the `.SRCINFO` diff is left out). Risky lines are highlighted in orange. Approve merges the changes; Skip leaves the clone untouched.
      - A new or never-built package shows its full PKGBUILD and `.install` instead of a diff.
      - A `-git` rebuild with no recipe changes skips the review.
+     - DZN packages are your own GitHub repos, so they skip review and build from the latest commit.
   2. *Build:* asks for the sudo password once and unlocks GPG once. Then each package builds with `build-3p.sh`, unattended.
      - The chroot's `pacman -Syu` `[Y/n]` prompt is answered automatically.
      - A build only counts as successful if a signed package file shows up in the repo folder.
      - Failures are logged and skipped. `.previous-version` is only updated on success.
   3. A summary is shown at the end, with a **Publish now** button.
-- **Publish:** an rsync dry run shows what will be uploaded and deleted on the server. After you confirm, it runs `updaterepo_new.sh`.
+- **Publish:** pick which repos to publish. An rsync dry run for each shows what will be uploaded and deleted on the server. After you confirm, each repo's `updaterepo_new.sh` runs. **Publish now** in the update summary picks the repos that just had builds.
 - **System update:** `sudo pacman -Syu`. Answer pacman's questions in the input box under the log.
 - **Add:** checks the name on the AUR, clones it into `pkgbuild/3party/`, copies in `build-3p.sh`, and shows it for review. Rejecting it deletes the clone.
 
@@ -60,12 +72,13 @@ The input box under the log sends text to whatever command is running, for any p
 
 | Status | Meaning |
 |---|---|
-| Out of date | The AUR has a newer version than your local clone |
-| Not built | The clone has changed (or it's new) but hasn't been built since |
+| Out of date | 3party: the AUR has a newer version than your clone. DZN: GitHub has commits newer than the built package |
+| Not built | 3party: the clone has changed (or it's new) but hasn't been built since. DZN: no package in the published folder yet |
 | -git due | A VCS package last built 30 or more days ago |
 | Up to date | Nothing to do |
 | Local newer | Your clone is ahead of the AUR (rare) |
 | Not in AUR | Removed or renamed upstream; can't be selected |
+| Check failed | DZN: GitHub couldn't be reached, or the PKGBUILD has no git source (see the Note column) |
 
 ## Notes
 

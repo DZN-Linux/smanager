@@ -30,11 +30,12 @@ APP_ID = "me.sethdawson.smanager"
 
 STATUS_ORDER = {
     core.ST_OUTDATED: 0, core.ST_NOT_BUILT: 1, core.ST_VCS_DUE: 2,
-    core.ST_NOT_IN_AUR: 3, core.ST_LOCAL_NEWER: 4, core.ST_UNKNOWN: 5, core.ST_OK: 6,
+    core.ST_NOT_IN_AUR: 3, core.ST_CHECK_FAILED: 3, core.ST_LOCAL_NEWER: 4, core.ST_UNKNOWN: 5,
+    core.ST_OK: 6,
 }
 STATUS_CSS = {
     core.ST_OUTDATED: "error", core.ST_NOT_BUILT: "warning", core.ST_VCS_DUE: "warning",
-    core.ST_NOT_IN_AUR: "dim-label", core.ST_LOCAL_NEWER: "accent",
+    core.ST_NOT_IN_AUR: "dim-label", core.ST_CHECK_FAILED: "error", core.ST_LOCAL_NEWER: "accent",
     core.ST_UNKNOWN: "dim-label", core.ST_OK: "success",
 }
 
@@ -75,6 +76,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         self.state = core.State()
         self.aur: dict | None = None          # cached AUR results from last Check
+        self.heads: dict | None = None        # cached upstream commits of "git" repo packages
         self.packages: list[core.Package] = []
         self.busy = False
         self.cancel_requested = False
@@ -129,6 +131,9 @@ class MainWindow(Adw.ApplicationWindow):
         bar = Gtk.Box(spacing=8, margin_start=12, margin_end=12, margin_top=8, margin_bottom=8)
         self.search = Gtk.SearchEntry(placeholder_text="Filter packages", hexpand=True)
         self.search.connect("search-changed", lambda *_: self._refilter())
+        self.repo_filter = Gtk.DropDown.new_from_strings(["All repos"] + [r.label for r in core.REPOS])
+        self.repo_filter.set_tooltip_text("Show packages from one repo")
+        self.repo_filter.connect("notify::selected", lambda *_: self._refilter())
         self.only_needed = Gtk.CheckButton(label="Only needing update")
         self.only_needed.connect("toggled", lambda *_: self._refilter())
         sel_needed = Gtk.Button(label="Select needed")
@@ -136,7 +141,7 @@ class MainWindow(Adw.ApplicationWindow):
         sel_none = Gtk.Button(label="Select none")
         sel_none.connect("clicked", lambda *_: self._select(lambda p: False))
         self.count_label = Gtk.Label(css_classes=["dim-label"])
-        for w in (self.search, self.only_needed, sel_needed, sel_none, self.count_label):
+        for w in (self.search, self.repo_filter, self.only_needed, sel_needed, sel_none, self.count_label):
             bar.append(w)
         outer.append(bar)
 
@@ -200,9 +205,12 @@ class MainWindow(Adw.ApplicationWindow):
 
         text_col("Package", lambda p: p.name, lambda p: p.name, expand=True,
                  tooltip=lambda p: " ".join(p.pkgnames) if p.pkgnames != [p.name] else None)
+        text_col("Repo", lambda p: p.repo.label, lambda p: p.repo.label)
         text_col("Built", lambda p: p.built_ver or "—", lambda p: p.built_ver)
         text_col("Local clone", lambda p: p.local_ver, lambda p: p.local_ver)
-        text_col("AUR", lambda p: p.aur_ver or "—", lambda p: p.aur_ver)
+        text_col("Upstream", lambda p: p.aur_ver or "—", lambda p: p.aur_ver,
+                 tooltip=lambda p: "Latest commit of the package's GitHub source" if p.repo.source == "git"
+                 else "Version on the AUR")
         text_col("Last built", lambda p: f"{fmt_date(p.last_built)}  {days_ago(p.last_built)}",
                  lambda p: p.last_built.timestamp() if p.last_built else 0)
         status_col = text_col("Status", lambda p: p.status, lambda p: STATUS_ORDER.get(p.status, 9),
@@ -270,6 +278,9 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _filter_func(self, item):
         p = item.pkg
+        sel = self.repo_filter.get_selected()
+        if sel > 0 and p.repo is not core.REPOS[sel - 1]:
+            return False
         if self.only_needed.get_active() and p.status not in core.NEEDS_UPDATE:
             return False
         q = self.search.get_text().strip().lower()
@@ -308,7 +319,7 @@ class MainWindow(Adw.ApplicationWindow):
         """Re-read package folders (fast) and recompute status with cached AUR data."""
         pkgs = core.discover(self.state)
         for p in pkgs:
-            core.compute_status(p, self.aur)
+            core.compute_status(p, self.aur, self.heads)
         self._set_packages(pkgs, reset_selection=initial or reset_selection)
 
     # ----- logging ---------------------------------------------------------
@@ -682,26 +693,39 @@ class MainWindow(Adw.ApplicationWindow):
 
     def on_check(self):
         def job():
-            self.log("Reading package folders…")
+            self.log("Reading package folders\u2026")
             pkgs = core.discover(self.state)
-            names = sorted({n for p in pkgs for n in (p.name, *p.pkgnames)})
-            self.log(f"Querying AUR for {len(pkgs)} packages…")
-            aur = core.query_aur(names)
+            aur_pkgs = [p for p in pkgs if p.repo.source == "aur"]
+            git_pkgs = [p for p in pkgs if p.repo.source == "git"]
+            aur = heads = None
+            if aur_pkgs:
+                self.log(f"Querying AUR for {len(aur_pkgs)} packages\u2026")
+                try:
+                    aur = core.query_aur(sorted({n for p in aur_pkgs for n in (p.name, *p.pkgnames)}))
+                except RuntimeError as e:
+                    self.log(str(e), "err")
+            if git_pkgs:
+                self.log(f"Checking GitHub for {len(git_pkgs)} DZN packages\u2026")
+                heads = core.query_git_heads(git_pkgs)
             for p in pkgs:
-                core.compute_status(p, aur)
-            counts = {}
-            for p in pkgs:
-                counts[p.status] = counts.get(p.status, 0) + 1
-            self.aur = aur
+                core.compute_status(p, aur, heads)
+            self.aur, self.heads = aur, heads
             GLib.idle_add(lambda: (self._set_packages(pkgs, reset_selection=True), False)[1])
-            summary = ", ".join(f"{v} {k.lower()}" for k, v in
-                                sorted(counts.items(), key=lambda kv: STATUS_ORDER.get(kv[0], 9)))
-            self.log(f"Check done: {summary}.", "ok")
-            for p in pkgs:
-                if p.status in core.NEEDS_UPDATE or p.status == core.ST_NOT_IN_AUR:
-                    self._on_output(f"  {p.status:<12} {p.name}  {p.built_ver or '-'} -> {p.aur_ver or '-'}"
-                                    f"{'  (' + p.note + ')' if p.note else ''}\n")
-        self.start_job("check", "Checking AUR", job)
+            for repo in core.REPOS:
+                rp = [p for p in pkgs if p.repo is repo]
+                if not rp:
+                    continue
+                counts = {}
+                for p in rp:
+                    counts[p.status] = counts.get(p.status, 0) + 1
+                summary = ", ".join(f"{v} {k.lower()}" for k, v in
+                                    sorted(counts.items(), key=lambda kv: STATUS_ORDER.get(kv[0], 9)))
+                self.log(f"{repo.label}: {summary}.", "ok")
+                for p in rp:
+                    if p.status in core.NEEDS_UPDATE or p.status in (core.ST_NOT_IN_AUR, core.ST_CHECK_FAILED):
+                        self._on_output(f"  {p.status:<12} {p.name}  {p.built_ver or '-'} -> {p.aur_ver or '-'}"
+                                        f"{'  (' + p.note + ')' if p.note else ''}\n")
+        self.start_job("check", "Checking for updates", job)
 
     def on_update(self):
         pkgs = self.selected_packages()
@@ -719,6 +743,11 @@ class MainWindow(Adw.ApplicationWindow):
         self.log(f"Phase 1/2: pull & review {len(pkgs)} package(s)")
         for i, p in enumerate(pkgs, 1):
             self.check_cancel()
+            if p.repo.source == "git":
+                self.log(f"[{i}/{len(pkgs)}] {p.name}: your own GitHub repo; builds from its latest "
+                         "commit (no review)")
+                approved.append(p)
+                continue
             self.log(f"[{i}/{len(pkgs)}] {p.name}: fetching from AUR")
             try:
                 ref = core.fetch(p.path)
@@ -766,6 +795,7 @@ class MainWindow(Adw.ApplicationWindow):
             approved.append(p)
 
         built: list[tuple[str, str]] = []
+        built_repos: list[core.Repo] = []
         if approved:
             # --- Phase 2: build (unattended once credentials are in) ---
             self.check_cancel()
@@ -782,8 +812,9 @@ class MainWindow(Adw.ApplicationWindow):
 
             for i, p in enumerate(approved, 1):
                 self.check_cancel()
-                p = core.load_package(p.path, self.state)   # versions after merge
-                self.log(f"Phase 2/2 [{i}/{len(approved)}] building {p.name} {p.local_ver}")
+                p = core.load_package(p.path, self.state, p.repo)   # versions after merge
+                ver = p.local_ver if p.repo.source == "aur" else p.aur_ver
+                self.log(f"Phase 2/2 [{i}/{len(approved)}] building {p.name} {ver or ''} ({p.repo.label})")
                 try:
                     ok, msg = core.build(p, self.runner)
                 except core.Cancelled:
@@ -793,6 +824,8 @@ class MainWindow(Adw.ApplicationWindow):
                 if ok:
                     self.state.set_built(p.name)
                     built.append((p.name, msg))
+                    if p.repo not in built_repos:
+                        built_repos.append(p.repo)
                     self.log(f"  ✔ {p.name} built: {msg}", "ok")
                 else:
                     failures.append((p.name, f"build: {msg}"))
@@ -813,47 +846,89 @@ class MainWindow(Adw.ApplicationWindow):
         self.log("Summary:\n" + detail if detail else "Nothing to do.", "app")
         body = f"{len(built)} built, {len(skipped)} skipped, {len(failures)} failed."
         if built:
-            body += " The packages are in your local repo folder; publish to update the database and upload."
+            names = " and ".join(r.label for r in built_repos)
+            body += (f" The packages are in your local {names} repo folder; publish to update the "
+                     "database and upload.")
         r = self.call_main(self.dlg_summary, "Update finished", body, detail, bool(built))
         if r == "publish":
-            self.log("Continuing with publish…")
-            self._publish_job()
+            self.log("Continuing with publish\u2026")
+            self._publish_job(built_repos)
 
     def on_publish(self):
-        self.start_job("publish", "Publishing repository", self._publish_job)
+        def chosen(repos):
+            if repos:
+                label = "Publishing " + " and ".join(r.label for r in repos)
+                self.start_job("publish", label, lambda: self._publish_job(repos))
+        self.dlg_choose_repos(chosen)
 
-    def _publish_job(self):
-        self.check_cancel()
-        self.log("Comparing local repo with server (rsync dry run)…")
-        rc, out = core.publish_preview(self.runner)
-        if rc != 0:
-            self.log(f"Dry run failed (rsync exit {rc}); nothing uploaded.", "err")
+    def dlg_choose_repos(self, done):
+        d = Adw.AlertDialog(heading="Publish which repos?",
+                            body="Each selected repo's database is rebuilt, signed and uploaded. "
+                                 "You'll see what changes on the server before anything is uploaded.")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        checks = []
+        for repo in core.REPOS:
+            has_script = repo.publish_script.is_file()
+            cb = Gtk.CheckButton(active=has_script, sensitive=has_script,
+                                 label=f"{repo.label}  \u2014  {repo.repo_dir.parent.name}")
+            if not has_script:
+                cb.set_tooltip_text(f"No {repo.publish_script.name} in {repo.repo_dir}")
+            box.append(cb)
+            checks.append((repo, cb))
+        d.set_extra_child(box)
+        d.add_response("cancel", "Cancel")
+        d.add_response("ok", "Continue")
+        d.set_response_appearance("ok", Adw.ResponseAppearance.SUGGESTED)
+        d.set_default_response("ok")
+        d.set_close_response("cancel")
+        d.connect("response", lambda _d, r: done([rp for rp, cb in checks if cb.get_active()]
+                                                 if r == "ok" else None))
+        d.present(self)
+
+    def _publish_job(self, repos):
+        previews = []                          # (repo, package uploads, deletions)
+        for repo in repos:
+            self.check_cancel()
+            self.log(f"{repo.label}: comparing local repo with server (rsync dry run)\u2026")
+            try:
+                rc, out = core.publish_preview(repo, self.runner)
+            except RuntimeError as e:
+                self.log(f"{repo.label}: {e}; skipped.", "err")
+                continue
+            if rc != 0:
+                self.log(f"{repo.label}: dry run failed (rsync exit {rc}); skipped.", "err")
+                continue
+            up, rm = core.summarize_preview(out)
+            previews.append((repo, [f for f in up if f.endswith(".pkg.tar.zst")], rm))
+        if not previews:
+            self.log("Nothing to publish.", "err")
             return
-        up, rm = core.summarize_preview(out)
-        up_pkgs = [f for f in up if f.endswith(".pkg.tar.zst")]
-        rm_pkgs = [f for f in rm if ".pkg.tar.zst" in f]
-        detail = []
-        if up_pkgs:
-            detail += ["Upload:"] + [f"  + {f}" for f in up_pkgs]
-        if rm:
-            detail += ["DELETE from server:"] + [f"  - {f}" for f in rm]
-        body = (f"{len(up_pkgs)} package file(s) to upload, {len(rm)} file(s) to delete on the server. "
-                "updaterepo_new.sh will rebuild and sign the database first; repo-add -R also removes "
-                "superseded old versions locally, and those are then deleted from the server too.")
-        if not up_pkgs and not rm:
-            body = "No package changes found against the server. Publishing will still rebuild the database and refresh index.html."
-        ok = self.call_main(self.dlg_confirm, "Publish repository?", body,
-                            "Publish" if not rm else "Publish and delete", bool(rm),
-                            "\n".join(detail))
+
+        detail, parts, any_rm = [], [], False
+        for repo, up_pkgs, rm in previews:
+            any_rm = any_rm or bool(rm)
+            parts.append(f"{repo.label}: {len(up_pkgs)} package file(s) to upload, {len(rm)} to delete")
+            detail.append(f"== {repo.label} ({core.publish_target(repo).split(':', 1)[1]})")
+            detail += [f"  + {f}" for f in up_pkgs] or ["  (no package uploads)"]
+            if rm:
+                detail += ["  DELETE from server:"] + [f"  - {f}" for f in rm]
+        body = ("; ".join(parts) + ". Each repo's updaterepo_new.sh rebuilds and signs the database "
+                "first; repo-add -R also removes superseded old versions locally, and those are then "
+                "deleted from the server too.")
+        ok = self.call_main(self.dlg_confirm, "Publish?", body,
+                            "Publish and delete" if any_rm else "Publish", any_rm, "\n".join(detail))
         if not ok:
             self.log("Publish cancelled.")
             return
-        rc = core.publish(self.runner)
-        if rc == 0:
-            self.log("✔ Repository published.", "ok")
-            self.toast("Repository published")
-        else:
-            self.log(f"✘ Publish failed (exit {rc}).", "err")
+        for repo, _, _ in previews:
+            self.check_cancel()
+            self.log(f"Publishing {repo.label}\u2026")
+            rc = core.publish(repo, self.runner)
+            if rc == 0:
+                self.log(f"\u2714 {repo.label} published.", "ok")
+                self.toast(f"{repo.label} published")
+            else:
+                self.log(f"\u2718 {repo.label} publish failed (exit {rc}).", "err")
 
     def on_sysupdate(self):
         def job():

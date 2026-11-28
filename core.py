@@ -45,6 +45,36 @@ ARCHIVE_DIR = HOME / "smdlinux/archives/packages"   # build-3p.sh's destination7
 # finish_missed_packages() looks here for packages the script's glob missed.
 TEMPBUILD = Path("/tmp/tempbuild")
 
+
+@dataclass(frozen=True)
+class Repo:
+    key: str            # "3party" / "dzn"
+    label: str          # shown in the GUI
+    pkg_dir: Path       # one folder per package, each with a PKGBUILD and build-3p.sh
+    repo_dir: Path      # local repo folder that gets published (has updaterepo_new.sh)
+    build_dest: Path    # where that repo's build-3p.sh copies finished packages
+    source: str         # "aur": AUR clones, checked via AUR RPC and reviewed with git diff
+                        # "git": own -git PKGBUILDs, checked via git ls-remote of the source
+
+    @property
+    def build_script(self) -> Path:
+        return self.pkg_dir / "build-3p.sh"
+
+    @property
+    def publish_script(self) -> Path:
+        return self.repo_dir / "updaterepo_new.sh"
+
+
+REPO_3PARTY = Repo("3party", "3party", PKG_DIR, REPO_DIR, REPO_DIR, "aur")
+# DZN's build-3p.sh copies to dznlinux-repo/...; smanager then copies the new
+# packages on to the published folder under smdlinux-repo/ (scripts stay unchanged).
+REPO_DZN = Repo("dzn", "DZN",
+                HOME / "smdlinux/pkgbuild/dznlinux-pkgbuild",
+                HOME / "smdlinux/smdlinux-repo/dznlinux_repo/x86_64",
+                HOME / "smdlinux/dznlinux-repo/dznlinux_repo/x86_64",
+                "git")
+REPOS = (REPO_3PARTY, REPO_DZN)
+
 APP_DIR = Path(__file__).resolve().parent       # may be read-only (/usr/share/smanager)
 # Per-user writable data: $XDG_STATE_HOME/smanager (default ~/.local/state/smanager)
 STATE_DIR = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "smanager"
@@ -68,6 +98,7 @@ ST_VCS_DUE = "-git due"
 ST_OK = "Up to date"
 ST_LOCAL_NEWER = "Local newer"
 ST_NOT_IN_AUR = "Not in AUR"
+ST_CHECK_FAILED = "Check failed"
 
 NEEDS_UPDATE = {ST_OUTDATED, ST_NOT_BUILT, ST_VCS_DUE}
 
@@ -155,7 +186,7 @@ def mark_built(pkg_path: Path) -> None:
 
 def read_srcinfo(pkg_path: Path) -> dict:
     """Return {'pkgver','pkgrel','epoch','pkgnames'} from .SRCINFO (pkgbase section)."""
-    info = {"pkgver": "", "pkgrel": "", "epoch": "", "pkgnames": []}
+    info = {"pkgver": "", "pkgrel": "", "epoch": "", "pkgnames": [], "sources": []}
     f = pkg_path / ".SRCINFO"
     if not f.exists():
         return _fallback_pkgbuild(pkg_path, info)
@@ -174,6 +205,8 @@ def read_srcinfo(pkg_path: Path) -> dict:
             continue
         if section == "pkgbase" and key in ("pkgver", "pkgrel", "epoch"):
             info[key] = val
+        elif section == "pkgbase" and key == "source":
+            info["sources"].append(val)
     if not info["pkgnames"]:
         info["pkgnames"] = [pkg_path.name]
     return info
@@ -240,15 +273,19 @@ class Package:
     aur_info: Optional[dict] = None
     status: str = ST_UNKNOWN
     note: str = ""
+    repo: Repo = REPO_3PARTY
+    git_url: str = ""               # "git" repos: upstream repository of the source
 
     @property
     def vcs(self) -> bool:
         return is_vcs(self.name)
 
 
-def load_package(path: Path, state: State) -> Package:
+def load_package(path: Path, state: State, repo: Repo = REPO_3PARTY) -> Package:
     src = read_srcinfo(path)
-    p = Package(name=path.name, path=path, pkgnames=src["pkgnames"])
+    p = Package(name=path.name, path=path, pkgnames=src["pkgnames"], repo=repo)
+    if repo.source == "git":
+        return _load_git_package(p, src, state)
     p.local_ver = fmt_version(src["pkgver"], src["pkgrel"], src["epoch"]) if src["pkgver"] else "?"
 
     prev_file = path / ".previous-version"
@@ -266,12 +303,80 @@ def load_package(path: Path, state: State) -> Package:
     return p
 
 
+def git_source_url(sources: list[str]) -> tuple[str, str]:
+    """First git source as (url, ref) — 'name::git+URL#branch=x' -> (URL, 'refs/heads/x')."""
+    for s in sources:
+        s = s.split("::", 1)[-1]
+        if not s.startswith("git+"):
+            continue
+        url, _, frag = s[4:].partition("#")
+        url = url.split("?", 1)[0]
+        ref = "HEAD"
+        if frag.startswith("branch="):
+            ref = "refs/heads/" + frag[len("branch="):]
+        elif frag.startswith("tag="):
+            ref = "refs/tags/" + frag[len("tag="):]
+        return url, ref
+    return "", ""
+
+
+def repo_package_versions(repo_dir: Path, pkgnames: list[str]) -> dict[str, tuple[str, Path]]:
+    """Newest version of each pkgname present in a repo folder: {pkgname: (version, file)}."""
+    best: dict[str, tuple[str, Path]] = {}
+    for f in repo_dir.glob("*.pkg.tar.zst"):
+        parts = f.name[: -len(".pkg.tar.zst")].rsplit("-", 3)
+        if len(parts) != 4 or parts[0] not in pkgnames:
+            continue
+        ver = f"{parts[1]}-{parts[2]}"
+        if parts[0] not in best or vercmp(ver, best[parts[0]][0]) > 0:
+            best[parts[0]] = (ver, f)
+    return best
+
+
+def _load_git_package(p: Package, src: dict, state: State) -> Package:
+    """Own -git package: the real version only exists in the built package file."""
+    p.git_url = git_source_url(src["sources"])[0]
+    p.local_ver = "\u2014"
+    found = repo_package_versions(p.repo.repo_dir, p.pkgnames)
+    if found:
+        ver, f = found.get(p.pkgnames[0]) or next(iter(found.values()))
+        p.built, p.built_ver = True, ver
+        p.last_built = state.last_built(p.name) or datetime.fromtimestamp(
+            f.stat().st_mtime, timezone.utc)
+    return p
+
+
 def discover(state: State) -> list[Package]:
     pkgs = []
-    for d in sorted(PKG_DIR.iterdir()):
-        if d.is_dir() and (d / "PKGBUILD").is_file():
-            pkgs.append(load_package(d, state))
+    for repo in REPOS:
+        if not repo.pkg_dir.is_dir():
+            continue
+        for d in sorted(repo.pkg_dir.iterdir()):
+            if d.is_dir() and (d / "PKGBUILD").is_file():
+                pkgs.append(load_package(d, state, repo))
     return pkgs
+
+
+def query_git_heads(pkgs: list[Package]) -> dict[str, str]:
+    """For "git" packages: {name: upstream commit hash, or 'error: ...'} via git ls-remote."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(p: Package) -> tuple[str, str]:
+        url, ref = git_source_url(read_srcinfo(p.path)["sources"])
+        if not url:
+            return p.name, "error: no git source in .SRCINFO"
+        try:
+            r = subprocess.run(["git", "ls-remote", url, ref], capture_output=True, text=True,
+                               env=GIT_ENV, timeout=30)
+        except subprocess.TimeoutExpired:
+            return p.name, "error: git ls-remote timed out"
+        line = r.stdout.split("\n", 1)[0].split()
+        if r.returncode != 0 or not line:
+            return p.name, f"error: {(r.stderr.strip() or 'no such ref').splitlines()[-1]}"
+        return p.name, line[0]
+
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        return dict(ex.map(one, pkgs))
 
 
 def query_aur(names: list[str], log: Callable[[str], None] = lambda s: None) -> dict:
@@ -295,9 +400,11 @@ def query_aur(names: list[str], log: Callable[[str], None] = lambda s: None) -> 
     return results
 
 
-def compute_status(p: Package, aur: Optional[dict]) -> None:
-    """Fill in status/aur_ver. aur=None means AUR has not been queried."""
+def compute_status(p: Package, aur: Optional[dict], heads: Optional[dict] = None) -> None:
+    """Fill in status/aur_ver (the "Upstream" column). aur/heads=None means not queried yet."""
     p.note = ""
+    if p.repo.source == "git":
+        return _compute_git_status(p, heads)
     if aur is None:
         p.status = ST_NOT_BUILT if not p.built else ST_UNKNOWN
         return
@@ -325,6 +432,28 @@ def compute_status(p: Package, aur: Optional[dict]) -> None:
         p.status = ST_LOCAL_NEWER
     else:
         p.status = ST_OK
+
+
+def _compute_git_status(p: Package, heads: Optional[dict]) -> None:
+    if heads is None:
+        p.status = ST_NOT_BUILT if not p.built else ST_UNKNOWN
+        return
+    head = heads.get(p.name, "error: not checked")
+    if head.startswith("error"):
+        p.aur_ver, p.status, p.note = "", ST_CHECK_FAILED, head[len("error: "):]
+        return
+    p.aur_ver = f"git {head[:7]}"
+    if not p.built:
+        p.status = ST_NOT_BUILT
+        return
+    # -git pkgver is r<count>.<short hash>: compare that hash with upstream HEAD
+    built_hash = p.built_ver.rsplit("-", 1)[0].rsplit(".", 1)[-1].lstrip("g")
+    if not re.fullmatch(r"[0-9a-f]{7,40}", built_hash):
+        p.status, p.note = ST_UNKNOWN, "built version has no commit hash to compare"
+    elif head.startswith(built_hash):
+        p.status = ST_OK
+    else:
+        p.status = ST_OUTDATED
 
 
 # --- Git --------------------------------------------------------------------
@@ -601,8 +730,8 @@ def find_build_script(p: Package) -> Path:
     found = [f for f in found if f.is_file()]
     if found:
         return found[0]
-    shutil.copy2(BUILD_SCRIPT, p.path / BUILD_SCRIPT.name)
-    return p.path / BUILD_SCRIPT.name
+    shutil.copy2(p.repo.build_script, p.path / p.repo.build_script.name)
+    return p.path / p.repo.build_script.name
 
 
 def pkg_name_of(filename: str) -> str:
@@ -610,10 +739,10 @@ def pkg_name_of(filename: str) -> str:
     return filename[: -len(".pkg.tar.zst")].rsplit("-", 3)[0]
 
 
-def new_repo_files(pkgnames: list[str], since: float) -> list[str]:
-    """Package files for pkgnames that appeared in the repo dir after `since`."""
+def new_repo_files(folder: Path, pkgnames: list[str], since: float) -> list[str]:
+    """Package files for pkgnames that appeared in `folder` after `since`."""
     hits = []
-    for f in REPO_DIR.glob("*.pkg.tar.zst"):
+    for f in folder.glob("*.pkg.tar.zst"):
         if f.stat().st_mtime >= since - 2 and pkg_name_of(f.name) in pkgnames:
             hits.append(f.name)
     return sorted(hits)
@@ -625,7 +754,7 @@ def finish_missed_packages(p: Package, pkgnames: list[str], since: float,
     build-3p.sh signs, copies and archives only '<folder>*.pkg.tar.zst'. When a
     PKGBUILD builds packages with other names (adwaita-qt-git -> adwaita-qt5-git,
     adwaita-qt6-git) those are left behind in TEMPBUILD. Do the same three steps
-    for them: sign, copy to the repo, move to the archive. Returns the file names
+    for them: sign, copy to the script's destination, move to the archive. Returns the file names
     handled. Raises RuntimeError if signing fails.
     """
     if not TEMPBUILD.is_dir():
@@ -640,7 +769,7 @@ def finish_missed_packages(p: Package, pkgnames: list[str], since: float,
             if rc != 0 or not sig.exists():
                 raise RuntimeError(f"signing {f.name} failed (gpg exit {rc})")
         for src in (f, sig):
-            shutil.copy(src, REPO_DIR / src.name)       # cp, like build-3p.sh
+            shutil.copy(src, p.repo.build_dest / src.name)   # cp, like build-3p.sh
         archive = ARCHIVE_DIR / p.name[0] / p.name      # <first letter>/<folder>
         archive.mkdir(parents=True, exist_ok=True)
         for src in (f, sig):
@@ -662,8 +791,19 @@ def build(p: Package, runner: PtyRunner) -> tuple[bool, str]:
     if extra:
         runner.on_output(f"\n[smanager] build-3p.sh missed {len(extra)} package(s) with other "
                          f"names; signed, copied and archived: {', '.join(extra)}\n")
-    files = new_repo_files(pkgnames, start)
-    missing_sig = [f for f in files if not (REPO_DIR / (f + ".sig")).exists()]
+    repo = p.repo
+    if repo.build_dest != repo.repo_dir:
+        # This repo's build-3p.sh puts packages elsewhere; copy them to the published folder.
+        moved = []
+        for name in new_repo_files(repo.build_dest, pkgnames, start):
+            for fn in (name, name + ".sig"):
+                if (repo.build_dest / fn).exists():
+                    shutil.copy2(repo.build_dest / fn, repo.repo_dir / fn)
+            moved.append(name)
+        if moved:
+            runner.on_output(f"\n[smanager] copied to {repo.repo_dir}: {', '.join(moved)}\n")
+    files = new_repo_files(repo.repo_dir, pkgnames, start)
+    missing_sig = [f for f in files if not (repo.repo_dir / (f + ".sig")).exists()]
     if not files:
         return False, (f"no new package for {', '.join(p.pkgnames)} reached the repo "
                        f"(build script exit code {rc})")
@@ -675,26 +815,28 @@ def build(p: Package, runner: PtyRunner) -> tuple[bool, str]:
 
 # --- Publish ----------------------------------------------------------------
 
-def publish_preview(runner: PtyRunner) -> tuple[int, str]:
+def publish_preview(repo: Repo, runner: PtyRunner) -> tuple[int, str]:
     """rsync dry run of the repo dir against the server (same options as the script)."""
-    target = _publish_target()
+    target = publish_target(repo)
     out: list[str] = []
     saved = runner.on_output
     runner.on_output = lambda s: (out.append(s), saved(s))
     try:
         rc = runner.run(["rsync", "-nrLi", "--delete", "--exclude=updaterepo.sh",
-                         "--exclude=updaterepo_new.sh", f"{REPO_DIR}/", target], cwd=REPO_DIR)
+                         "--exclude=updaterepo_new.sh", f"{repo.repo_dir}/", target],
+                        cwd=repo.repo_dir)
     finally:
         runner.on_output = saved
     return rc, strip_ansi("".join(out))
 
 
-def _publish_target() -> str:
-    text = PUBLISH_SCRIPT.read_text()
+def publish_target(repo: Repo) -> str:
+    """user@host:path, read from the repo's updaterepo_new.sh so there's one source of truth."""
+    text = repo.publish_script.read_text()
     def var(k):
         m = re.search(rf'^{k}="([^"]*)"', text, re.M)
         if not m:
-            raise RuntimeError(f"could not read {k} from {PUBLISH_SCRIPT.name}")
+            raise RuntimeError(f"could not read {k} from {repo.publish_script}")
         return m.group(1)
     return f"{var('REMOTE_USER')}@{var('REMOTE_HOST')}:{var('REMOTE_REPO_PATH')}"
 
@@ -711,8 +853,8 @@ def summarize_preview(text: str) -> tuple[list[str], list[str]]:
     return up, rm
 
 
-def publish(runner: PtyRunner) -> int:
-    return runner.run(["bash", str(PUBLISH_SCRIPT)], cwd=REPO_DIR)
+def publish(repo: Repo, runner: PtyRunner) -> int:
+    return runner.run(["bash", str(repo.publish_script)], cwd=repo.repo_dir)
 
 
 def system_update(runner: PtyRunner) -> int:
