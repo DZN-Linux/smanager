@@ -8,7 +8,7 @@ as described in the DZN Linux [VERSIONING.md](https://github.com/DZN-Linux/PKGBU
 ### Added
 - Stable DZN packages (built from a GitHub release tarball) are checked against the latest
   `vX.Y.Z` tag. New status "PKGBUILD behind" when a newer release is tagged than the PKGBUILD's `pkgver`.
-- `wiki/`: a guide to setting up an Arch Linux repository like the one smanager manages.
+- [Wiki](https://github.com/DZN-Linux/smanager/wiki): a guide to setting up an Arch Linux repository like the one smanager manages.
 
 ## [1.0.0] - 2026-11-28
 

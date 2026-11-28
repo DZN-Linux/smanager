@@ -114,7 +114,7 @@ The two conflict, so only one can be installed.
 
 ## Setting up your own repo
 
-The [wiki](wiki/Home.md) walks through setting up an Arch Linux repository like the one smanager was built for: signing keys, local folders, GitHub repos, building in a clean chroot or with makepkg, and hosting the repo online.
+The [wiki](https://github.com/DZN-Linux/smanager/wiki) walks through setting up an Arch Linux repository like the one smanager was built for: signing keys, local folders, GitHub repos, building in a clean chroot or with makepkg, and hosting the repo online.
 
 ## License
 
