@@ -3,7 +3,7 @@
 smanager - GUI manager for the smdlinux_repo_3party AUR package repository.
 
 Workflow: Check -> select -> pull & review -> build -> publish -> pacman -Syu.
-See smanager.md / README.md for the spec.
+See README.md for details.
 """
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 # smanager
 
-A GUI for maintaining `smdlinux_repo_3party`. It implements the spec in `../smanager.md`.
+A GUI for maintaining the `smdlinux_repo_3party` Arch Linux package repository: it checks AUR packages for updates, lets you review upstream changes, builds and signs the approved packages, publishes the repo, and runs `pacman -Syu`.
 
 Run it:
 
